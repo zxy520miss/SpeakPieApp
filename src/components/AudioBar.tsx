@@ -9,7 +9,7 @@ interface AudioBarProps {
 }
 
 export function AudioBar({ text, onScoreRecorded }: AudioBarProps) {
-  const [isPlaying, setIsPlaying] = useState(false);
+  const [playMode, setPlayMode] = useState<'normal' | 'slow' | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [lastUri, setLastUri] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -21,18 +21,27 @@ export function AudioBar({ text, onScoreRecorded }: AudioBarProps) {
     };
   }, [lastUri]);
 
-  const handlePlay = async (rate?: number) => {
+  const handlePlay = async (mode: 'normal' | 'slow') => {
     setErrorMsg(null);
-    setIsPlaying(true);
+    if (playMode === mode) {
+      await SpeechService.stopSpeaking();
+      setPlayMode(null);
+      return;
+    }
+    setPlayMode(mode);
     try {
-      await SpeechService.speak(text, rate);
+      await SpeechService.speak(text, mode === 'slow' ? 0.65 : undefined);
     } finally {
-      setIsPlaying(false);
+      setPlayMode((prev) => (prev === mode ? null : prev));
     }
   };
 
   const handleToggleRecord = async () => {
     setErrorMsg(null);
+    if (playMode) {
+      await SpeechService.stopSpeaking();
+      setPlayMode(null);
+    }
     if (!isRecording) {
       SpeechService.revokeRecordingUri(lastUri);
       setLastUri(null);
@@ -59,18 +68,32 @@ export function AudioBar({ text, onScoreRecorded }: AudioBarProps) {
   return (
     <View style={styles.container}>
       <View style={styles.controlsRow}>
-        <Pressable style={styles.btnSecondary} onPress={() => handlePlay()}>
-          {isPlaying ? (
+        <Pressable
+          style={[styles.btnSecondary, playMode === 'normal' && styles.btnSecondaryActive]}
+          onPress={() => handlePlay('normal')}
+        >
+          {playMode === 'normal' ? (
             <ActivityIndicator size="small" color="#FF6B35" />
           ) : (
             <Ionicons name="volume-high" size={20} color="#FF6B35" />
           )}
-          <Text style={styles.btnSecondaryText}>常速原声</Text>
+          <Text style={styles.btnSecondaryText}>
+            {playMode === 'normal' ? '停止朗读' : '常速原声'}
+          </Text>
         </Pressable>
 
-        <Pressable style={styles.btnSecondary} onPress={() => handlePlay(0.68)}>
-          <Ionicons name="speedometer-outline" size={20} color="#4A5568" />
-          <Text style={styles.btnSecondaryText}>慢速精听</Text>
+        <Pressable
+          style={[styles.btnSecondary, playMode === 'slow' && styles.btnSecondaryActive]}
+          onPress={() => handlePlay('slow')}
+        >
+          {playMode === 'slow' ? (
+            <ActivityIndicator size="small" color="#FF6B35" />
+          ) : (
+            <Ionicons name="speedometer-outline" size={20} color="#4A5568" />
+          )}
+          <Text style={styles.btnSecondaryText}>
+            {playMode === 'slow' ? '慢速播放中' : '慢速精听'}
+          </Text>
         </Pressable>
 
         <Pressable
@@ -124,9 +147,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFF5F0',
     paddingVertical: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     borderRadius: 12,
     gap: 4,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  btnSecondaryActive: {
+    borderColor: '#FF6B35',
+    backgroundColor: '#FFEDE5',
   },
   btnSecondaryText: {
     fontSize: 13,
@@ -140,7 +169,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     backgroundColor: '#FF6B35',
     paddingVertical: 10,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
     borderRadius: 12,
     gap: 6,
   },

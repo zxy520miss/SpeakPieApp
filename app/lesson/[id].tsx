@@ -1,236 +1,356 @@
-import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import {
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { getLessonById } from '../../src/data/lessons';
-import { AudioBar } from '../../src/components/AudioBar';
-import { WordPopup } from '../../src/components/WordPopup';
-import { DictionaryService } from '../../src/services/dictionary';
-import { StorageService } from '../../src/services/storage';
+import { ALL_LESSONS } from '../../src/data/lessons';
+import { lookupDictionary } from '../../src/data/dictionary';
 import { DictEntry } from '../../src/types';
+import { AudioBar } from '../../src/components/AudioBar';
+import { SpeechService } from '../../src/services/speech';
+import { StorageService } from '../../src/services/storage';
 
 export default function LessonDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const lesson = getLessonById(id || '');
+  const lesson = ALL_LESSONS.find((l) => l.id === id) || ALL_LESSONS[0];
 
-  const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedWord, setSelectedWord] = useState<DictEntry | null>(null);
-  const [scores, setScores] = useState<Record<string, number>>({});
+  const [customMeaning, setCustomMeaning] = useState('');
+  const [alreadyInDeck, setAlreadyInDeck] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [lineScores, setLineScores] = useState<Record<string, number>>({});
+  const [completedBanner, setCompletedBanner] = useState(false);
 
-  if (!lesson) {
-    return (
-      <View style={styles.center}>
-        <Text>未找到对应课程</Text>
-      </View>
+  useEffect(() => {
+    return () => {
+      SpeechService.stopSpeaking();
+    };
+  }, []);
+
+  const handleWordPress = async (rawWord: string) => {
+    const { cleaned, entry } = lookupDictionary(rawWord);
+    const wordKey = cleaned || rawWord.replace(/[^a-zA-Z-]/g, '');
+    if (!wordKey) return;
+
+    const cards = await StorageService.getReviewCards();
+    const exists = cards.some(
+      (c) => c.front.trim().toLowerCase() === (entry?.word || wordKey).toLowerCase()
     );
-  }
+    setAlreadyInDeck(exists);
+    setSavedNotice(false);
 
-  const line = lesson.lines[currentIndex];
-  const isLast = currentIndex === lesson.lines.length - 1;
+    if (entry) {
+      setSelectedWord(entry);
+      setCustomMeaning(entry.meaning);
+    } else {
+      setSelectedWord({
+        word: wordKey,
+        phonetic: '点击下方喇叭听原声示范',
+        pos: 'vocab.',
+        meaning: '可在下方补充自定义中文释义后加入生词本',
+        example: rawWord,
+        exampleZh: '',
+      });
+      setCustomMeaning('');
+    }
+    SpeechService.speak(entry?.word || wordKey);
+  };
 
-  const handleWordTap = (wordText: string) => {
-    const entry = DictionaryService.lookup(wordText);
-    setSelectedWord(entry);
+  const handleAddToReview = async () => {
+    if (!selectedWord) return;
+    await StorageService.upsertReviewCard({
+      front: selectedWord.word,
+      phonetic: selectedWord.phonetic.startsWith('/') ? selectedWord.phonetic : undefined,
+      back: `${selectedWord.pos} ${customMeaning.trim() || selectedWord.meaning}`,
+      example: selectedWord.example,
+      exampleZh: selectedWord.exampleZh,
+    });
+    setAlreadyInDeck(true);
+    setSavedNotice(true);
   };
 
   const handleCompleteLesson = async () => {
-    await StorageService.recordPractice(lesson.durationMin, lesson.xp, lesson.id);
-    router.back();
+    const scores = Object.values(lineScores);
+    const bestScore = scores.length > 0 ? Math.max(...scores) : 85;
+    await StorageService.recordPractice(lesson.durationMin, lesson.xp, lesson.id, bestScore);
+    setCompletedBanner(true);
+    setTimeout(() => {
+      router.back();
+    }, 900);
   };
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      {/* 顶部进度指示器 */}
-      <View style={styles.progressHeader}>
-        <Text style={styles.lessonHeaderTitle}>{lesson.title}</Text>
-        <Text style={styles.stepText}>
-          {currentIndex + 1} / {lesson.lines.length}
-        </Text>
-      </View>
-      <View style={styles.barTrack}>
-        <View
-          style={[
-            styles.barFill,
-            { width: `${((currentIndex + 1) / lesson.lines.length) * 100}%` },
-          ]}
-        />
-      </View>
-
-      {/* 核心句子交互卡片 */}
-      <View style={styles.sentenceCard}>
-        <View style={styles.speakerRow}>
-          <Text style={styles.speakerBadge}>{line.speaker}</Text>
-          {scores[line.id] !== undefined && (
-            <Text style={styles.lineScore}>最高得分：{scores[line.id]}</Text>
-          )}
+    <View style={styles.screen}>
+      <ScrollView contentContainerStyle={styles.content}>
+        <View style={styles.headerCard}>
+          <Text style={styles.badge}>
+            {lesson.level} · 约 {lesson.durationMin} 分钟 · +{lesson.xp} XP
+          </Text>
+          <Text style={styles.title}>{lesson.title}</Text>
+          <Text style={styles.subtitle}>{lesson.subtitle}</Text>
+          <Text style={styles.hint}>💡 点击句子中的任意单词可查看音标、慢速发音并加入生词本</Text>
         </View>
 
-        <Text style={styles.tapHint}>点击下方任意单词可查看音标释义并加入生词本</Text>
-
-        <View style={styles.tokensWrap}>
-          {line.tokens.map((token, idx) => (
-            <Pressable
-              key={idx}
-              onPress={() => handleWordTap(token.word)}
-              style={[styles.tokenBtn, token.stress && styles.tokenStress]}
-            >
-              <Text style={[styles.tokenText, token.stress && styles.tokenTextStress]}>
-                {token.word}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <Text style={styles.zhText}>{line.zh}</Text>
-
-        {line.phoneticTip && (
-          <View style={styles.tipBox}>
-            <Ionicons name="bulb-outline" size={16} color="#D97706" />
-            <Text style={styles.tipText}>{line.phoneticTip}</Text>
+        {completedBanner && (
+          <View style={styles.doneBanner}>
+            <Ionicons name="trophy" size={20} color="#15803D" />
+            <Text style={styles.doneBannerText}>
+              恭喜完成课程！已记录学习时长并获得 +{lesson.xp} XP
+            </Text>
           </View>
         )}
 
-        <AudioBar
-          key={line.id}
-          text={line.en}
-          onScoreRecorded={(score) =>
-            setScores((prev) => ({
-              ...prev,
-              [line.id]: Math.max(prev[line.id] || 0, score),
-            }))
-          }
-        />
-      </View>
+        {lesson.lines.map((line, index) => (
+          <View key={line.id} style={styles.lineCard}>
+            <View style={styles.speakerRow}>
+              <Text style={styles.speaker}>
+                {index + 1}. {line.speaker}
+              </Text>
+              {lineScores[line.id] !== undefined && (
+                <Text style={styles.scoreTag}>最高跟读 {lineScores[line.id]} 分</Text>
+              )}
+            </View>
 
-      {/* 句间导航按钮 */}
-      <View style={styles.navRow}>
-        <Pressable
-          style={[styles.navBtn, currentIndex === 0 && styles.navBtnDisabled]}
-          disabled={currentIndex === 0}
-          onPress={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-        >
-          <Text style={styles.navBtnText}>上一句</Text>
+            <View style={styles.tokensWrap}>
+              {line.tokens.map((tok, idx) => (
+                <Pressable
+                  key={`${line.id}-${idx}`}
+                  onPress={() => handleWordPress(tok.word)}
+                  style={[styles.wordBtn, tok.stress && styles.stressWordBtn]}
+                >
+                  <Text style={[styles.wordText, tok.stress && styles.stressWordText]}>
+                    {tok.word}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+
+            <Text style={styles.zhText}>{line.zh}</Text>
+
+            {line.phoneticTip && (
+              <View style={styles.tipBox}>
+                <Ionicons name="musical-notes-outline" size={15} color="#FF6B35" />
+                <Text style={styles.tipText}>{line.phoneticTip}</Text>
+              </View>
+            )}
+
+            <AudioBar
+              text={line.en}
+              onScoreRecorded={(score) =>
+                setLineScores((prev) => ({
+                  ...prev,
+                  [line.id]: Math.max(prev[line.id] || 0, score),
+                }))
+              }
+            />
+          </View>
+        ))}
+
+        <Pressable style={styles.completeBtn} onPress={handleCompleteLesson}>
+          <Ionicons name="checkmark-circle" size={22} color="#FFFFFF" />
+          <Text style={styles.completeBtnText}>完成本课练习并领取 +{lesson.xp} XP</Text>
         </Pressable>
+      </ScrollView>
 
-        {isLast ? (
-          <Pressable style={styles.finishBtn} onPress={handleCompleteLesson}>
-            <Text style={styles.finishBtnText}>完成课程 (+{lesson.xp} XP)</Text>
-          </Pressable>
-        ) : (
-          <Pressable
-            style={styles.nextBtn}
-            onPress={() => setCurrentIndex((i) => Math.min(lesson.lines.length - 1, i + 1))}
-          >
-            <Text style={styles.finishBtnText}>下一句</Text>
-          </Pressable>
-        )}
-      </View>
+      {/* 交互单词卡弹窗 */}
+      <Modal
+        visible={!!selectedWord}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setSelectedWord(null)}
+      >
+        <Pressable style={styles.modalBackdrop} onPress={() => setSelectedWord(null)}>
+          <Pressable style={styles.modalCard} onPress={() => {}}>
+            {selectedWord && (
+              <>
+                <View style={styles.modalTop}>
+                  <View>
+                    <Text style={styles.modalWord}>{selectedWord.word}</Text>
+                    <Text style={styles.modalPhonetic}>
+                      {selectedWord.pos} {selectedWord.phonetic}
+                    </Text>
+                  </View>
+                  <View style={styles.modalAudioBtns}>
+                    <Pressable
+                      style={styles.speakCircle}
+                      onPress={() => SpeechService.speak(selectedWord.word)}
+                    >
+                      <Ionicons name="volume-high" size={20} color="#FF6B35" />
+                    </Pressable>
+                    <Pressable
+                      style={[styles.speakCircle, { backgroundColor: '#F1F5F9' }]}
+                      onPress={() => SpeechService.speak(selectedWord.word, 0.65)}
+                    >
+                      <Ionicons name="speedometer-outline" size={20} color="#475569" />
+                    </Pressable>
+                  </View>
+                </View>
 
-      <WordPopup
-        entry={selectedWord}
-        contextSentence={line.en}
-        onClose={() => setSelectedWord(null)}
-      />
-    </ScrollView>
+                <Text style={styles.modalMeaning}>{selectedWord.meaning}</Text>
+
+                {selectedWord.pos === 'vocab.' && (
+                  <TextInput
+                    style={styles.customInput}
+                    value={customMeaning}
+                    onChangeText={setCustomMeaning}
+                    placeholder="输入自定义中文释义..."
+                  />
+                )}
+
+                {selectedWord.exampleZh ? (
+                  <View style={styles.exampleBox}>
+                    <Text style={styles.exampleEn}>{selectedWord.example}</Text>
+                    <Text style={styles.exampleZh}>{selectedWord.exampleZh}</Text>
+                  </View>
+                ) : null}
+
+                <Pressable
+                  style={[
+                    styles.addCardBtn,
+                    (savedNotice || alreadyInDeck) && styles.addCardBtnDone,
+                  ]}
+                  onPress={handleAddToReview}
+                >
+                  <Ionicons
+                    name={savedNotice || alreadyInDeck ? 'checkmark' : 'bookmark-outline'}
+                    size={18}
+                    color="#FFFFFF"
+                  />
+                  <Text style={styles.addCardText}>
+                    {savedNotice
+                      ? '已加入 SRS 生词本 ✓'
+                      : alreadyInDeck
+                        ? '已在生词本中（点击更新）'
+                        : '加入 SRS 记忆复习本'}
+                  </Text>
+                </Pressable>
+              </>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  container: { flex: 1, backgroundColor: '#F8FAFC' },
-  content: { padding: 16, paddingBottom: 36 },
-  progressHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  lessonHeaderTitle: { fontSize: 15, fontWeight: '700', color: '#334155', flex: 1 },
-  stepText: { fontSize: 13, fontWeight: '800', color: '#FF6B35' },
-  barTrack: {
-    height: 6,
-    backgroundColor: '#E2E8F0',
-    borderRadius: 3,
-    marginBottom: 16,
-    overflow: 'hidden',
-  },
-  barFill: { height: '100%', backgroundColor: '#FF6B35' },
-  sentenceCard: {
+  screen: { flex: 1, backgroundColor: '#F8FAFC' },
+  content: { padding: 16, paddingBottom: 40 },
+  headerCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    padding: 18,
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 14,
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
-  speakerRow: {
+  badge: { fontSize: 12, fontWeight: '700', color: '#FF6B35', marginBottom: 4 },
+  title: { fontSize: 20, fontWeight: '800', color: '#0F172A' },
+  subtitle: { fontSize: 13, color: '#64748B', marginTop: 4 },
+  hint: { fontSize: 12, color: '#94A3B8', marginTop: 10 },
+  doneBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#DCFCE7',
+    padding: 12,
+    borderRadius: 14,
+    marginBottom: 12,
+  },
+  doneBannerText: { fontSize: 13, fontWeight: '700', color: '#166534' },
+  lineCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 18,
+    padding: 16,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  speakerRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 },
+  speaker: { fontSize: 12, fontWeight: '700', color: '#64748B' },
+  scoreTag: { fontSize: 12, fontWeight: '700', color: '#FF6B35' },
+  tokensWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginBottom: 8 },
+  wordBtn: { paddingHorizontal: 4, paddingVertical: 2, borderRadius: 6 },
+  stressWordBtn: { backgroundColor: '#FFF5F0' },
+  wordText: { fontSize: 18, fontWeight: '600', color: '#1E293B' },
+  stressWordText: { color: '#D9480F', fontWeight: '800' },
+  zhText: { fontSize: 14, color: '#475569', marginTop: 4 },
+  tipBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#F8FAFC',
+    padding: 10,
+    borderRadius: 10,
+    marginTop: 10,
+  },
+  tipText: { flex: 1, fontSize: 12, color: '#475569' },
+  completeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#16A34A',
+    paddingVertical: 15,
+    borderRadius: 16,
+    gap: 8,
+    marginTop: 8,
+  },
+  completeBtnText: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  modalCard: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 20 },
+  modalTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: 10,
   },
-  speakerBadge: {
-    backgroundColor: '#1E293B',
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '700',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    overflow: 'hidden',
-  },
-  lineScore: { fontSize: 13, fontWeight: '800', color: '#38A169' },
-  tapHint: { fontSize: 11, color: '#94A3B8', marginTop: 10 },
-  tokensWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 10,
-  },
-  tokenBtn: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: '#F8FAFC',
-  },
-  tokenStress: {
+  modalWord: { fontSize: 22, fontWeight: '800', color: '#0F172A' },
+  modalPhonetic: { fontSize: 13, color: '#64748B', marginTop: 2 },
+  modalAudioBtns: { flexDirection: 'row', gap: 8 },
+  speakCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: '#FFF5F0',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  tokenText: { fontSize: 20, fontWeight: '600', color: '#1E293B' },
-  tokenTextStress: { color: '#FF6B35', fontWeight: '800' },
-  zhText: { fontSize: 15, color: '#475569', marginTop: 14, lineHeight: 22 },
-  tipBox: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 6,
-    backgroundColor: '#FFFBEB',
-    padding: 10,
+  modalMeaning: { fontSize: 15, fontWeight: '600', color: '#1E293B', marginBottom: 10 },
+  customInput: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
     borderRadius: 10,
-    marginTop: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+    marginBottom: 10,
   },
-  tipText: { flex: 1, fontSize: 12, color: '#92400E', lineHeight: 18 },
-  navRow: { flexDirection: 'row', gap: 12, marginTop: 18 },
-  navBtn: {
-    flex: 1,
-    paddingVertical: 14,
-    borderRadius: 14,
-    backgroundColor: '#E2E8F0',
+  exampleBox: { backgroundColor: '#F8FAFC', padding: 12, borderRadius: 12, marginBottom: 14 },
+  exampleEn: { fontSize: 13, fontWeight: '600', color: '#334155' },
+  exampleZh: { fontSize: 12, color: '#64748B', marginTop: 4 },
+  addCardBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
-  },
-  navBtnDisabled: { opacity: 0.45 },
-  navBtnText: { fontSize: 15, fontWeight: '700', color: '#334155' },
-  nextBtn: {
-    flex: 2,
-    paddingVertical: 14,
-    borderRadius: 14,
-    backgroundColor: '#1E293B',
-    alignItems: 'center',
-  },
-  finishBtn: {
-    flex: 2,
-    paddingVertical: 14,
-    borderRadius: 14,
+    justifyContent: 'center',
     backgroundColor: '#FF6B35',
-    alignItems: 'center',
+    paddingVertical: 12,
+    borderRadius: 12,
+    gap: 6,
   },
-  finishBtnText: { fontSize: 15, fontWeight: '800', color: '#FFFFFF' },
+  addCardBtnDone: { backgroundColor: '#16A34A' },
+  addCardText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
 });

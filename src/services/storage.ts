@@ -3,52 +3,46 @@ import { DEFAULT_SETTINGS } from '../config/env';
 import { ReviewCard, SquadInfo, UserProgress, UserSettings } from '../types';
 
 const KEYS = {
-  PROGRESS: 'speakpie:progress',
-  SETTINGS: 'speakpie:settings',
-  REVIEW_CARDS: 'speakpie:review_cards',
-  SQUAD: 'speakpie:squad',
+  PROGRESS: 'speakpie_progress_v1',
+  SETTINGS: 'speakpie_settings_v1',
+  REVIEW_CARDS: 'speakpie_review_cards_v1',
+  SQUAD: 'speakpie_squad_v1',
 };
 
-const TODAY_STR = () => new Date().toISOString().slice(0, 10);
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 const INITIAL_PROGRESS: UserProgress = {
-  xp: 240,
-  streak: 5,
-  todayMinutes: 8,
-  lastStudyDate: TODAY_STR(),
-  completedLessonIds: ['daily-coffee-run'],
-  lineScores: {},
+  streakDays: 1,
+  todayMinutes: 0,
+  totalMinutes: 0,
+  xp: 0,
+  completedLessons: [],
+  lessonScores: {},
+  lastActiveDate: todayKey(),
 };
 
 const INITIAL_CARDS: ReviewCard[] = [
   {
-    id: 'card-swamped',
-    front: 'swamped',
-    phonetic: '/swɑːmpt/',
-    back: 'adj. 忙得不可开交的；被工作淹没的',
-    context: "Honestly, I'm completely swamped today.",
-    easeFactor: 2.5,
-    interval: 1,
-    repetitions: 1,
-    nextReviewAt: Date.now() - 1000,
-  },
-  {
-    id: 'card-raincheck',
-    front: 'take a raincheck',
-    phonetic: '/ˈreɪntʃek/',
-    back: 'v. phr. 改天再约；推迟邀请',
-    context: 'Can I take a raincheck on dinner tonight?',
+    id: 'card-init-1',
+    front: 'Could I grab an iced oat latte?',
+    phonetic: '/kʊd aɪ ɡræb ən aɪst oʊt ˈlɑːteɪ/',
+    back: '我能来一杯冰燕麦拿铁吗？',
+    example: 'Could I grab a medium iced oat latte with light ice?',
+    exampleZh: '我能要一杯中杯冰燕麦拿铁，少冰吗？',
     easeFactor: 2.5,
     interval: 1,
     repetitions: 0,
     nextReviewAt: Date.now() - 1000,
   },
   {
-    id: 'card-bandwidth',
-    front: 'bandwidth',
-    phonetic: '/ˈbændwɪdθ/',
-    back: 'n. （喻指）时间余量、精力上限',
-    context: "I'm a bit low on bandwidth right now.",
+    id: 'card-init-2',
+    front: 'completely swamped',
+    phonetic: '/kəmˈpliːtli swɑːmpt/',
+    back: '忙得不可开交；被工作淹没',
+    example: "Honestly, I'm completely swamped today. Can I take a raincheck?",
+    exampleZh: '说实话我今天忙翻了，我能改天再约吗？',
     easeFactor: 2.5,
     interval: 1,
     repetitions: 0,
@@ -56,58 +50,88 @@ const INITIAL_CARDS: ReviewCard[] = [
   },
 ];
 
-const INITIAL_SQUAD: SquadInfo = {
-  code: 'PIE888',
-  name: '早八口语冲刺派',
-  goalMinutes: 15,
-  members: [
-    { id: 'm-1', name: 'Chloe_Lin', avatar: '🦊', streak: 14, todayMinutes: 20, weeklyXp: 680 },
-    { id: 'm-me', name: '你 (Me)', avatar: '🥧', streak: 5, todayMinutes: 8, weeklyXp: 420, isMe: true },
-    { id: 'm-2', name: 'Marcus_Dev', avatar: '🐼', streak: 9, todayMinutes: 15, weeklyXp: 510 },
-    { id: 'm-3', name: 'Hannah_K', avatar: '🐨', streak: 3, todayMinutes: 0, weeklyXp: 230 },
-  ],
-};
+export function createInitialSquad(): SquadInfo {
+  return {
+    id: 'squad-default',
+    code: 'PIE888',
+    name: '我的口语打卡小队',
+    dailyTargetMinutes: 20,
+    members: [
+      {
+        id: 'u-me',
+        name: '我 (Me)',
+        avatar: '🎙️',
+        todayMinutes: 0,
+        xp: 0,
+        isCurrentUser: true,
+      },
+    ],
+  };
+}
 
 export const StorageService = {
   async getProgress(): Promise<UserProgress> {
     const raw = await AsyncStorage.getItem(KEYS.PROGRESS);
     if (!raw) {
       await AsyncStorage.setItem(KEYS.PROGRESS, JSON.stringify(INITIAL_PROGRESS));
-      return INITIAL_PROGRESS;
+      return { ...INITIAL_PROGRESS, lessonScores: {} };
     }
-    const parsed: UserProgress = JSON.parse(raw);
-    const today = TODAY_STR();
-    if (parsed.lastStudyDate !== today) {
+    const parsed: UserProgress = {
+      ...INITIAL_PROGRESS,
+      ...JSON.parse(raw),
+    };
+    const today = todayKey();
+    if (parsed.lastActiveDate !== today) {
       parsed.todayMinutes = 0;
-      parsed.lastStudyDate = today;
+      parsed.lastActiveDate = today;
       await AsyncStorage.setItem(KEYS.PROGRESS, JSON.stringify(parsed));
     }
     return parsed;
   },
 
-  async saveProgress(progress: UserProgress): Promise<void> {
+  async recordPractice(
+    minutes: number,
+    xpEarned: number,
+    lessonId?: string,
+    score?: number
+  ): Promise<UserProgress> {
+    const progress = await this.getProgress();
+    progress.todayMinutes += minutes;
+    progress.totalMinutes += minutes;
+    progress.xp += xpEarned;
+    progress.lastActiveDate = todayKey();
+    if (lessonId && !progress.completedLessons.includes(lessonId)) {
+      progress.completedLessons.push(lessonId);
+    }
+    if (lessonId && typeof score === 'number') {
+      const prevBest = progress.lessonScores[lessonId] || 0;
+      progress.lessonScores[lessonId] = Math.max(prevBest, score);
+    }
     await AsyncStorage.setItem(KEYS.PROGRESS, JSON.stringify(progress));
-  },
 
-  async recordPractice(minutesDelta: number, xpDelta: number, lessonId?: string): Promise<UserProgress> {
-    const current = await this.getProgress();
-    const updated: UserProgress = {
-      ...current,
-      xp: current.xp + xpDelta,
-      todayMinutes: current.todayMinutes + minutesDelta,
-      lastStudyDate: TODAY_STR(),
-      completedLessonIds:
-        lessonId && !current.completedLessonIds.includes(lessonId)
-          ? [...current.completedLessonIds, lessonId]
-          : current.completedLessonIds,
-    };
-    await this.saveProgress(updated);
-    return updated;
+    // 同步累加当前用户在小队中的今日时长与总 XP
+    const squad = await this.getSquad();
+    squad.members = squad.members.map((m) =>
+      m.isCurrentUser
+        ? {
+            ...m,
+            todayMinutes: m.todayMinutes + minutes,
+            xp: m.xp + xpEarned,
+          }
+        : m
+    );
+    await this.saveSquad(squad);
+
+    return progress;
   },
 
   async getSettings(): Promise<UserSettings> {
     const raw = await AsyncStorage.getItem(KEYS.SETTINGS);
-    return raw ? { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } : DEFAULT_SETTINGS;
+    if (!raw) {
+      await AsyncStorage.setItem(KEYS.SETTINGS, JSON.stringify(DEFAULT_SETTINGS));
+      return { ...DEFAULT_SETTINGS };
+    }
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
   },
 
   async saveSettings(settings: UserSettings): Promise<void> {
@@ -118,7 +142,7 @@ export const StorageService = {
     const raw = await AsyncStorage.getItem(KEYS.REVIEW_CARDS);
     if (!raw) {
       await AsyncStorage.setItem(KEYS.REVIEW_CARDS, JSON.stringify(INITIAL_CARDS));
-      return INITIAL_CARDS;
+      return [...INITIAL_CARDS];
     }
     return JSON.parse(raw);
   },
@@ -127,28 +151,69 @@ export const StorageService = {
     await AsyncStorage.setItem(KEYS.REVIEW_CARDS, JSON.stringify(cards));
   },
 
-  async addReviewCard(card: Omit<ReviewCard, 'id' | 'easeFactor' | 'interval' | 'repetitions' | 'nextReviewAt'>): Promise<void> {
+  async upsertReviewCard(input: {
+    front: string;
+    phonetic?: string;
+    back: string;
+    example?: string;
+    exampleZh?: string;
+  }): Promise<{ cards: ReviewCard[]; isDuplicate: boolean }> {
+    const normalizedFront = input.front.trim();
     const cards = await this.getReviewCards();
-    const exists = cards.some((c) => c.front.toLowerCase() === card.front.toLowerCase());
-    if (exists) return;
+    const existingIndex = cards.findIndex(
+      (c) => c.front.trim().toLowerCase() === normalizedFront.toLowerCase()
+    );
+
+    if (existingIndex >= 0) {
+      cards[existingIndex] = {
+        ...cards[existingIndex],
+        phonetic: input.phonetic?.trim() || cards[existingIndex].phonetic,
+        back: input.back.trim() || cards[existingIndex].back,
+        example: input.example?.trim() || cards[existingIndex].example,
+        exampleZh: input.exampleZh?.trim() || cards[existingIndex].exampleZh,
+      };
+      await this.saveReviewCards(cards);
+      return { cards, isDuplicate: true };
+    }
+
     const newCard: ReviewCard = {
-      ...card,
-      id: `card-${Date.now()}`,
+      id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      front: normalizedFront,
+      phonetic: input.phonetic?.trim() || undefined,
+      back: input.back.trim(),
+      example: input.example?.trim() || undefined,
+      exampleZh: input.exampleZh?.trim() || undefined,
       easeFactor: 2.5,
       interval: 1,
       repetitions: 0,
-      nextReviewAt: Date.now(),
+      nextReviewAt: Date.now() - 1000,
     };
-    await this.saveReviewCards([newCard, ...cards]);
+    const nextCards = [newCard, ...cards];
+    await this.saveReviewCards(nextCards);
+    return { cards: nextCards, isDuplicate: false };
+  },
+
+  async deleteReviewCard(cardId: string): Promise<ReviewCard[]> {
+    const cards = await this.getReviewCards();
+    const nextCards = cards.filter((c) => c.id !== cardId);
+    await this.saveReviewCards(nextCards);
+    return nextCards;
   },
 
   async getSquad(): Promise<SquadInfo> {
     const raw = await AsyncStorage.getItem(KEYS.SQUAD);
     if (!raw) {
-      await AsyncStorage.setItem(KEYS.SQUAD, JSON.stringify(INITIAL_SQUAD));
-      return INITIAL_SQUAD;
+      const fresh = createInitialSquad();
+      await AsyncStorage.setItem(KEYS.SQUAD, JSON.stringify(fresh));
+      return fresh;
     }
-    return JSON.parse(raw);
+    const parsed: SquadInfo = JSON.parse(raw);
+    if (!parsed.members || !parsed.members.some((m) => m.isCurrentUser)) {
+      const fresh = createInitialSquad();
+      await AsyncStorage.setItem(KEYS.SQUAD, JSON.stringify(fresh));
+      return fresh;
+    }
+    return parsed;
   },
 
   async saveSquad(squad: SquadInfo): Promise<void> {

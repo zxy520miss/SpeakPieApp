@@ -418,3 +418,53 @@ export const DICTIONARY_DATA: Record<string, DictEntry> = {
     exampleZh: '我们尽量主动提前发现性能回退问题。',
   },
 };
+
+export function cleanWordToken(rawWord: string): string {
+  return rawWord
+    .trim()
+    .replace(/['’]s$/i, '')
+    .replace(/^[^a-zA-Z0-9-]+|[^a-zA-Z0-9-]+$/g, '')
+    .toLowerCase();
+}
+
+export function lookupDictionary(rawWord: string): {
+  cleaned: string;
+  entry: DictEntry | null;
+} {
+  const cleaned = cleanWordToken(rawWord);
+  if (!cleaned) return { cleaned: '', entry: null };
+
+  const compact = cleaned.replace(/-/g, '');
+  if (DICTIONARY_DATA[cleaned]) return { cleaned, entry: DICTIONARY_DATA[cleaned] };
+  if (DICTIONARY_DATA[compact]) return { cleaned, entry: DICTIONARY_DATA[compact] };
+
+  // 常见词形变化回退匹配（复数、过去式、进行时）
+  const candidates: string[] = [];
+  if (cleaned.endsWith('ies') && cleaned.length > 4) {
+    candidates.push(`${cleaned.slice(0, -3)}y`);
+  }
+  if (cleaned.endsWith('es') && cleaned.length > 3) {
+    candidates.push(cleaned.slice(0, -2));
+  }
+  if (cleaned.endsWith('s') && cleaned.length > 3) {
+    candidates.push(cleaned.slice(0, -1));
+  }
+  if (cleaned.endsWith('ed') && cleaned.length > 4) {
+    candidates.push(cleaned.slice(0, -2), cleaned.slice(0, -1));
+  }
+  if (cleaned.endsWith('ing') && cleaned.length > 5) {
+    const stem = cleaned.slice(0, -3);
+    candidates.push(stem, `${stem}e`);
+    if (stem.length >= 2 && stem[stem.length - 1] === stem[stem.length - 2]) {
+      candidates.push(stem.slice(0, -1));
+    }
+  }
+
+  for (const cand of candidates) {
+    if (DICTIONARY_DATA[cand]) {
+      return { cleaned, entry: DICTIONARY_DATA[cand] };
+    }
+  }
+
+  return { cleaned, entry: null };
+}

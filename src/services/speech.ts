@@ -16,6 +16,7 @@ const activeObjectUrls = new Set<string>();
 
 let cachedSettings: UserSettings = { ...DEFAULT_SETTINGS };
 let activeWebAudio: HTMLAudioElement | null = null;
+let playSessionId = 0;
 
 // 预加载缓存，避免点击播放时异步 await AsyncStorage 破坏浏览器手势激活权限
 StorageService.getSettings()
@@ -35,6 +36,35 @@ export interface RecordingStopResult {
   score: number;
   feedback: string;
   error?: string;
+}
+
+export function resolvePlaybackParams(
+  customRate: number | undefined,
+  settings: Pick<UserSettings, 'accent' | 'speechRate'>
+): {
+  rate: number;
+  accent: 'en-US' | 'en-GB';
+  mode: 'slow' | 'normal';
+} {
+  const isSlow = typeof customRate === 'number' && customRate < 0.85;
+  const rawRate = typeof customRate === 'number' ? customRate : settings.speechRate ?? 0.92;
+  const rate = Math.max(0.5, Math.min(1.4, Number(rawRate.toFixed(2))));
+  return {
+    rate,
+    accent: settings.accent ?? 'en-US',
+    mode: isSlow ? 'slow' : 'normal',
+  };
+}
+
+export function applyEnforcedPlaybackRate(
+  audio: { playbackRate: number; defaultPlaybackRate?: number },
+  targetRate: number
+) {
+  const clamped = Math.max(0.5, Math.min(1.4, targetRate));
+  audio.playbackRate = clamped;
+  if ('defaultPlaybackRate' in audio) {
+    audio.defaultPlaybackRate = clamped;
+  }
 }
 
 export function computePronunciationScore(targetSentence: string, durationMs: number, jitter = 0): {
@@ -61,7 +91,12 @@ export function computePronunciationScore(targetSentence: string, durationMs: nu
   return { score, feedback };
 }
 
-function speakOnWeb(text: string, accent: 'en-US' | 'en-GB', rate: number): Promise<void> {
+function speakOnWeb(
+  text: string,
+  accent: 'en-US' | 'en-GB',
+  rate: number,
+  sessionId: number
+): Promise<void> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined') {
       resolve();
@@ -76,28 +111,47 @@ function speakOnWeb(text: string, accent: 'en-US' | 'en-GB', rate: number): Prom
       window.speechSynthesis.cancel();
     }
 
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+
     const playFallbackAudio = () => {
+      if (sessionId !== playSessionId) {
+        finish();
+        return;
+      }
       try {
         const type = accent === 'en-GB' ? 1 : 2;
         const encoded = encodeURIComponent(text.slice(0, 200));
         const url = `https://dict.youdao.com/dictvoice?audio=${encoded}&type=${type}`;
         const audio = new window.Audio(url);
-        audio.playbackRate = Math.max(0.65, Math.min(1.25, rate));
+        applyEnforcedPlaybackRate(audio, rate);
         activeWebAudio = audio;
+
+        // 部分移动浏览器在元数据加载或开始播放瞬间会重置 playbackRate 为 1.0，此处双事件强制锁定慢速
+        audio.onloadedmetadata = () => applyEnforcedPlaybackRate(audio, rate);
+        audio.onplaying = () => applyEnforcedPlaybackRate(audio, rate);
         audio.onended = () => {
-          activeWebAudio = null;
-          resolve();
+          if (activeWebAudio === audio) activeWebAudio = null;
+          finish();
         };
         audio.onerror = () => {
-          activeWebAudio = null;
-          resolve();
+          if (activeWebAudio === audio) activeWebAudio = null;
+          finish();
         };
-        audio.play().catch(() => {
-          activeWebAudio = null;
-          resolve();
-        });
+        audio
+          .play()
+          .then(() => applyEnforcedPlaybackRate(audio, rate))
+          .catch(() => {
+            if (activeWebAudio === audio) activeWebAudio = null;
+            finish();
+          });
       } catch {
-        resolve();
+        finish();
       }
     };
 
@@ -121,29 +175,28 @@ function speakOnWeb(text: string, accent: 'en-US' | 'en-GB', rate: number): Prom
         utterance.voice = matchedVoice;
       }
 
-      let finished = false;
-      const done = () => {
-        if (!finished) {
-          finished = true;
-          resolve();
-        }
-      };
-
-      utterance.onend = done;
+      utterance.onend = finish;
       utterance.onerror = () => {
-        if (!finished) {
-          finished = true;
+        if (sessionId === playSessionId) {
           playFallbackAudio();
+        } else {
+          finish();
         }
       };
 
       window.speechSynthesis.speak(utterance);
 
+      // 仅当浏览器既未在播放也未处于排队等待状态时，才判定原生引擎静默失败并切换在线音频
       setTimeout(() => {
-        if (!finished && !window.speechSynthesis.speaking) {
+        if (
+          !settled &&
+          sessionId === playSessionId &&
+          !window.speechSynthesis.speaking &&
+          !window.speechSynthesis.pending
+        ) {
           playFallbackAudio();
         }
-      }, 900);
+      }, 1100);
     } else {
       playFallbackAudio();
     }
@@ -196,13 +249,14 @@ export const SpeechService = {
     const cleanText = text.trim();
     if (!cleanText) return Promise.resolve();
 
-    const rate = customRate ?? cachedSettings.speechRate ?? 0.92;
-    const accent = cachedSettings.accent ?? 'en-US';
+    playSessionId += 1;
+    const currentSession = playSessionId;
+    const { rate, accent } = resolvePlaybackParams(customRate, cachedSettings);
 
     this.syncSettingsCache();
 
     if (Platform.OS === 'web') {
-      return speakOnWeb(cleanText, accent, rate);
+      return speakOnWeb(cleanText, accent, rate, currentSession);
     }
 
     Speech.stop();
@@ -219,6 +273,7 @@ export const SpeechService = {
   },
 
   async stopSpeaking(): Promise<void> {
+    playSessionId += 1;
     if (Platform.OS === 'web') {
       if (activeWebAudio) {
         activeWebAudio.pause();
@@ -246,7 +301,6 @@ export const SpeechService = {
         };
       }
       try {
-        // 开始新录音前回收历史 Blob URL 与媒体流资源
         this.revokeAllRecordingUris();
         cleanupWebStream();
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });

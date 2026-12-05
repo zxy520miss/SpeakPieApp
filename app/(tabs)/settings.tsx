@@ -46,7 +46,7 @@ export default function SettingsScreen() {
       await StorageService.getSquad();
       setSettings(freshSettings);
       SpeechService.updateSettingsCache(freshSettings);
-      setStatusBanner('已成功重置所有本地学习进度、XP 与复习卡片！');
+      setStatusBanner('已成功重置所有本地学习进度、XP、复习卡片与小队成员！');
     } finally {
       setIsResetting(false);
     }
@@ -55,7 +55,7 @@ export default function SettingsScreen() {
   const handleReset = () => {
     setStatusBanner(null);
     const title = '重置学习数据';
-    const message = '确定要清空所有打卡进度、XP 和自定义复习卡片，恢复初始状态吗？';
+    const message = '确定要清空所有打卡进度、XP、自定义复习卡片与测试小队成员，恢复初始状态吗？';
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       const confirmed = window.confirm(`${title}\n\n${message}`);
@@ -130,6 +130,35 @@ export default function SettingsScreen() {
           ))}
         </View>
 
+        <Text style={[styles.label, { marginTop: 18 }]}>默认常速朗读语速</Text>
+        <View style={styles.chipRow}>
+          {[
+            { rate: 0.8, label: '0.8x 偏慢' },
+            { rate: 0.92, label: '0.92x 标准' },
+            { rate: 1.05, label: '1.05x 自然' },
+            { rate: 1.2, label: '1.2x 进阶' },
+          ].map((item) => (
+            <Pressable
+              key={item.rate}
+              style={[
+                styles.chip,
+                Math.abs((settings.speechRate || 0.92) - item.rate) < 0.02 && styles.chipActive,
+              ]}
+              onPress={() => update({ speechRate: item.rate })}
+            >
+              <Text
+                style={[
+                  styles.chipText,
+                  Math.abs((settings.speechRate || 0.92) - item.rate) < 0.02 &&
+                    styles.chipTextActive,
+                ]}
+              >
+                {item.label}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+
         <View style={styles.switchRow}>
           <Text style={styles.label}>跟读高分后自动跳转下一句</Text>
           <Switch
@@ -199,7 +228,7 @@ const styles = StyleSheet.create({
   helper: { fontSize: 12, color: '#64748B', marginTop: 4, marginBottom: 10 },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 },
   chip: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 13,
     paddingVertical: 9,
     borderRadius: 12,
     backgroundColor: '#F1F5F9',

@@ -1,5 +1,3 @@
-export type TrackCategory = 'daily' | 'workplace';
-
 export interface WordToken {
   word: string;
   phonetic?: string;
@@ -8,7 +6,7 @@ export interface WordToken {
   stress?: boolean;
 }
 
-export interface LessonLine {
+export interface DialogueLine {
   id: string;
   speaker: string;
   en: string;
@@ -21,11 +19,11 @@ export interface Lesson {
   id: string;
   title: string;
   subtitle: string;
-  category: TrackCategory;
+  category: 'daily' | 'workplace';
   level: 'A2' | 'B1' | 'B2' | 'C1';
   durationMin: number;
   xp: number;
-  lines: LessonLine[];
+  lines: DialogueLine[];
 }
 
 export interface DictEntry {
@@ -42,43 +40,45 @@ export interface ReviewCard {
   front: string;
   phonetic?: string;
   back: string;
-  context?: string;
+  example?: string;
+  exampleZh?: string;
   easeFactor: number;
-  interval: number; // days
+  interval: number;
   repetitions: number;
-  nextReviewAt: number; // timestamp
+  nextReviewAt: number;
 }
 
 export interface SquadMember {
   id: string;
   name: string;
   avatar: string;
-  streak: number;
   todayMinutes: number;
-  weeklyXp: number;
-  isMe?: boolean;
+  xp: number;
+  isCurrentUser?: boolean;
 }
 
 export interface SquadInfo {
+  id: string;
   code: string;
   name: string;
-  goalMinutes: number;
+  dailyTargetMinutes: number;
   members: SquadMember[];
+}
+
+export interface UserProgress {
+  streakDays: number;
+  todayMinutes: number;
+  totalMinutes: number;
+  xp: number;
+  completedLessons: string[];
+  lessonScores: Record<string, number>;
+  lastActiveDate: string;
 }
 
 export interface UserSettings {
   dailyGoalMinutes: number;
-  speechRate: number;
   accent: 'en-US' | 'en-GB';
+  speechRate: number;
   autoPlayNext: boolean;
   apiEndpoint: string;
-}
-
-export interface UserProgress {
-  xp: number;
-  streak: number;
-  todayMinutes: number;
-  lastStudyDate: string;
-  completedLessonIds: string[];
-  lineScores: Record<string, number>;
 }
