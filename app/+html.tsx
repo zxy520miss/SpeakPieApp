@@ -19,8 +19,25 @@ export default function Root({ children }: PropsWithChildren) {
         <link rel="icon" type="image/svg+xml" href="/SpeakPieApp/icon.svg" />
         <link rel="apple-touch-icon" href="/SpeakPieApp/icon.svg" />
         <ScrollViewStyleReset />
+        <style
+          dangerouslySetInnerHTML={{
+            __html: `
+              html, body, #root {
+                height: 100%;
+                width: 100%;
+                margin: 0;
+                padding: 0;
+                background-color: #F8FAFC;
+                display: flex;
+                flex-direction: column;
+              }
+            `,
+          }}
+        />
       </head>
-      <body>{children}</body>
+      <body style={{ backgroundColor: '#F8FAFC', margin: 0, height: '100%' }}>
+        {children}
+      </body>
     </html>
   );
 }

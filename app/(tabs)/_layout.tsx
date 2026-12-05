@@ -1,7 +1,8 @@
+import React from 'react';
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 
-export default function TabsLayout() {
+export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
@@ -10,31 +11,22 @@ export default function TabsLayout() {
         tabBarStyle: {
           backgroundColor: '#FFFFFF',
           borderTopColor: '#E2E8F0',
-          height: 62,
-          paddingBottom: 8,
+          height: 60,
+          paddingBottom: 6,
           paddingTop: 6,
         },
         headerStyle: { backgroundColor: '#FFFFFF' },
-        headerTitleStyle: { fontWeight: '800', color: '#1A202C' },
+        headerTitleStyle: { fontWeight: '800', color: '#0F172A' },
+        sceneStyle: { backgroundColor: '#F8FAFC' },
       }}
     >
       <Tabs.Screen
         name="index"
         options={{
-          title: '学习',
+          title: '课程',
           headerTitle: 'SpeakPie 口语派',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="mic-circle" size={size + 2} color={color} />
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="lab"
-        options={{
-          title: '实验室',
-          headerTitle: 'AI 口语实验室',
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="flask" size={size} color={color} />
+            <Ionicons name="book-outline" size={size} color={color} />
           ),
         }}
       />
@@ -44,7 +36,17 @@ export default function TabsLayout() {
           title: '复习',
           headerTitle: 'SRS 记忆复习',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="layers" size={size} color={color} />
+            <Ionicons name="albums-outline" size={size} color={color} />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="lab"
+        options={{
+          title: '实验室',
+          headerTitle: 'AI 口语实验室',
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="sparkles-outline" size={size} color={color} />
           ),
         }}
       />
@@ -54,7 +56,7 @@ export default function TabsLayout() {
           title: '小队',
           headerTitle: '口语打卡小队',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="people" size={size} color={color} />
+            <Ionicons name="people-outline" size={size} color={color} />
           ),
         }}
       />
@@ -62,7 +64,7 @@ export default function TabsLayout() {
         name="settings"
         options={{
           title: '设置',
-          headerTitle: '学习偏好设置',
+          headerTitle: '偏好设置',
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="settings-outline" size={size} color={color} />
           ),

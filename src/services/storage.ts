@@ -69,24 +69,43 @@ export function createInitialSquad(): SquadInfo {
   };
 }
 
+function safeJsonParse<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export const StorageService = {
   async getProgress(): Promise<UserProgress> {
     const raw = await AsyncStorage.getItem(KEYS.PROGRESS);
-    if (!raw) {
-      await AsyncStorage.setItem(KEYS.PROGRESS, JSON.stringify(INITIAL_PROGRESS));
-      return { ...INITIAL_PROGRESS, lessonScores: {} };
-    }
-    const parsed: UserProgress = {
+    const base: UserProgress = {
       ...INITIAL_PROGRESS,
-      ...JSON.parse(raw),
+      completedLessons: [],
+      lessonScores: {},
+    };
+    if (!raw) {
+      await AsyncStorage.setItem(KEYS.PROGRESS, JSON.stringify(base));
+      return base;
+    }
+    const parsed = safeJsonParse<Partial<UserProgress>>(raw, {});
+    const merged: UserProgress = {
+      ...base,
+      ...parsed,
+      completedLessons: Array.isArray(parsed.completedLessons) ? parsed.completedLessons : [],
+      lessonScores:
+        parsed.lessonScores && typeof parsed.lessonScores === 'object' ? parsed.lessonScores : {},
     };
     const today = todayKey();
-    if (parsed.lastActiveDate !== today) {
-      parsed.todayMinutes = 0;
-      parsed.lastActiveDate = today;
-      await AsyncStorage.setItem(KEYS.PROGRESS, JSON.stringify(parsed));
+    if (merged.lastActiveDate !== today) {
+      merged.todayMinutes = 0;
+      merged.lastActiveDate = today;
+      await AsyncStorage.setItem(KEYS.PROGRESS, JSON.stringify(merged));
     }
-    return parsed;
+    return merged;
   },
 
   async recordPractice(
@@ -109,7 +128,6 @@ export const StorageService = {
     }
     await AsyncStorage.setItem(KEYS.PROGRESS, JSON.stringify(progress));
 
-    // 同步累加当前用户在小队中的今日时长与总 XP
     const squad = await this.getSquad();
     squad.members = squad.members.map((m) =>
       m.isCurrentUser
@@ -131,7 +149,8 @@ export const StorageService = {
       await AsyncStorage.setItem(KEYS.SETTINGS, JSON.stringify(DEFAULT_SETTINGS));
       return { ...DEFAULT_SETTINGS };
     }
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const parsed = safeJsonParse<Partial<UserSettings>>(raw, {});
+    return { ...DEFAULT_SETTINGS, ...parsed };
   },
 
   async saveSettings(settings: UserSettings): Promise<void> {
@@ -144,7 +163,12 @@ export const StorageService = {
       await AsyncStorage.setItem(KEYS.REVIEW_CARDS, JSON.stringify(INITIAL_CARDS));
       return [...INITIAL_CARDS];
     }
-    return JSON.parse(raw);
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [...INITIAL_CARDS];
+    } catch {
+      return [...INITIAL_CARDS];
+    }
   },
 
   async saveReviewCards(cards: ReviewCard[]): Promise<void> {
@@ -207,13 +231,17 @@ export const StorageService = {
       await AsyncStorage.setItem(KEYS.SQUAD, JSON.stringify(fresh));
       return fresh;
     }
-    const parsed: SquadInfo = JSON.parse(raw);
-    if (!parsed.members || !parsed.members.some((m) => m.isCurrentUser)) {
+    const parsed = safeJsonParse<Partial<SquadInfo>>(raw, {});
+    if (!Array.isArray(parsed.members) || !parsed.members.some((m) => m.isCurrentUser)) {
       const fresh = createInitialSquad();
       await AsyncStorage.setItem(KEYS.SQUAD, JSON.stringify(fresh));
       return fresh;
     }
-    return parsed;
+    return {
+      ...createInitialSquad(),
+      ...parsed,
+      members: parsed.members,
+    };
   },
 
   async saveSquad(squad: SquadInfo): Promise<void> {
