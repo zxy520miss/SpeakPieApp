@@ -20,6 +20,18 @@
         "android.permission.RECORD_AUDIO"
       ]
     },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "name": "SpeakPie 口语派",
+      "shortName": "SpeakPie",
+      "description": "随时随地开口练英语的 AI 情景口语教练",
+      "themeColor": "#FF6B35",
+      "backgroundColor": "#F8FAFC",
+      "display": "standalone",
+      "startUrl": "/SpeakPieApp/",
+      "scope": "/SpeakPieApp/"
+    },
     "plugins": [
       "expo-router",
       [
@@ -30,7 +42,8 @@
       ]
     ],
     "experiments": {
-      "typedRoutes": true
+      "typedRoutes": true,
+      "baseUrl": "/SpeakPieApp"
     }
   }
 }
