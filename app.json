@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "SpeakPie",
+    "slug": "speakpie-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "speakpie",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.speakpie.app",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "SpeakPie 需要使用麦克风进行英语口语跟读练习与发音评估。"
+      }
+    },
+    "android": {
+      "package": "com.speakpie.app",
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-av",
+        {
+          "microphonePermission": "允许 SpeakPie 访问麦克风以进行英语口语跟读练习。"
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}
