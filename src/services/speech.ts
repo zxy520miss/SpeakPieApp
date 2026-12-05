@@ -3,9 +3,15 @@ import * as Speech from 'expo-speech';
 import { Audio } from 'expo-av';
 import { DEFAULT_SETTINGS } from '../config/env';
 import { StorageService } from './storage';
+import { UserSettings } from '../types';
 
 let activeRecording: Audio.Recording | null = null;
-let cachedSettings = { ...DEFAULT_SETTINGS };
+let activeWebRecorder: MediaRecorder | null = null;
+let activeWebStream: MediaStream | null = null;
+let webAudioChunks: Blob[] = [];
+let webRecordStartMs = 0;
+
+let cachedSettings: UserSettings = { ...DEFAULT_SETTINGS };
 let activeWebAudio: HTMLAudioElement | null = null;
 
 // 预加载缓存，避免点击播放时异步 await AsyncStorage 破坏浏览器手势激活权限
@@ -15,6 +21,43 @@ StorageService.getSettings()
   })
   .catch(() => {});
 
+export interface RecordingStartResult {
+  started: boolean;
+  error?: string;
+}
+
+export interface RecordingStopResult {
+  uri: string | null;
+  durationMs: number;
+  score: number;
+  feedback: string;
+  error?: string;
+}
+
+export function computePronunciationScore(targetSentence: string, durationMs: number, jitter = 0): {
+  score: number;
+  feedback: string;
+} {
+  const words = targetSentence.trim().split(/\s+/).filter(Boolean);
+  const wordCount = Math.max(1, words.length);
+  const expectedMs = wordCount * 380;
+  const safeDuration = Math.max(200, durationMs);
+  const ratio = Math.min(safeDuration, expectedMs) / Math.max(safeDuration, expectedMs);
+  const rawScore = Math.round(74 + ratio * 24 + jitter);
+  const score = Math.max(65, Math.min(99, rawScore));
+
+  let feedback = '节奏自然，重音位置准确！';
+  if (score >= 90) {
+    feedback = '发音非常地道！连读与语调几乎接近母语者。';
+  } else if (score >= 80) {
+    feedback = '整体流畅清晰，注意句尾降调与功能词弱读。';
+  } else {
+    feedback = '语速略快或停顿较多，建议先听慢速示范再跟读一遍。';
+  }
+
+  return { score, feedback };
+}
+
 function speakOnWeb(text: string, accent: 'en-US' | 'en-GB', rate: number): Promise<void> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined') {
@@ -22,7 +65,6 @@ function speakOnWeb(text: string, accent: 'en-US' | 'en-GB', rate: number): Prom
       return;
     }
 
-    // 停止上一段仍在播放的语音
     if (activeWebAudio) {
       activeWebAudio.pause();
       activeWebAudio = null;
@@ -63,7 +105,6 @@ function speakOnWeb(text: string, accent: 'en-US' | 'en-GB', rate: number): Prom
         voices.find((v) => v.lang.toLowerCase() === targetPrefix) ||
         voices.find((v) => v.lang.toLowerCase().startsWith('en'));
 
-      // 部分手机浏览器（如移动端 Chrome/微信内置浏览器）没有任何可用英语语音包，直接走在线 TTS 音频流
       if (voices.length > 0 && !matchedVoice) {
         playFallbackAudio();
         return;
@@ -95,7 +136,6 @@ function speakOnWeb(text: string, accent: 'en-US' | 'en-GB', rate: number): Prom
 
       window.speechSynthesis.speak(utterance);
 
-      // 防止部分桌面浏览器 speechSynthesis 卡死不触发 onend
       setTimeout(() => {
         if (!finished && !window.speechSynthesis.speaking) {
           playFallbackAudio();
@@ -107,7 +147,20 @@ function speakOnWeb(text: string, accent: 'en-US' | 'en-GB', rate: number): Prom
   });
 }
 
+function cleanupWebStream() {
+  if (activeWebStream) {
+    activeWebStream.getTracks().forEach((t) => t.stop());
+    activeWebStream = null;
+  }
+  activeWebRecorder = null;
+  webAudioChunks = [];
+}
+
 export const SpeechService = {
+  updateSettingsCache(next: UserSettings) {
+    cachedSettings = { ...next };
+  },
+
   syncSettingsCache() {
     StorageService.getSettings()
       .then((s) => {
@@ -123,7 +176,6 @@ export const SpeechService = {
     const rate = customRate ?? cachedSettings.speechRate ?? 0.92;
     const accent = cachedSettings.accent ?? 'en-US';
 
-    // 后台刷新最新设置供下次使用，当前调用保持同步触发
     this.syncSettingsCache();
 
     if (Platform.OS === 'web') {
@@ -157,11 +209,47 @@ export const SpeechService = {
     await Speech.stop();
   },
 
-  async startRecording(): Promise<boolean> {
+  async startRecording(): Promise<RecordingStartResult> {
+    if (Platform.OS === 'web') {
+      if (
+        typeof navigator === 'undefined' ||
+        !navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia ||
+        typeof MediaRecorder === 'undefined'
+      ) {
+        return {
+          started: false,
+          error: '当前浏览器不支持网页麦克风录音，建议使用 Chrome / Safari 浏览器打开。',
+        };
+      }
+      try {
+        cleanupWebStream();
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        activeWebStream = stream;
+        webAudioChunks = [];
+        const recorder = new MediaRecorder(stream);
+        recorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            webAudioChunks.push(event.data);
+          }
+        };
+        recorder.start();
+        activeWebRecorder = recorder;
+        webRecordStartMs = Date.now();
+        return { started: true };
+      } catch {
+        cleanupWebStream();
+        return {
+          started: false,
+          error: '未能获取麦克风权限，请在浏览器地址栏允许访问麦克风后重试。',
+        };
+      }
+    }
+
     try {
       const permission = await Audio.requestPermissionsAsync();
       if (!permission.granted) {
-        return false;
+        return { started: false, error: '请在系统设置中允许 SpeakPie 访问麦克风。' };
       }
       await Audio.setAudioModeAsync({
         allowsRecordingIOS: true,
@@ -171,20 +259,40 @@ export const SpeechService = {
         Audio.RecordingOptionsPresets.HIGH_QUALITY
       );
       activeRecording = recording;
-      return true;
+      return { started: true };
     } catch {
-      return false;
+      return { started: false, error: '启动录音失败，请检查麦克风是否被其他应用占用。' };
     }
   },
 
-  async stopRecordingAndScore(targetSentence: string): Promise<{
-    uri: string | null;
-    durationMs: number;
-    score: number;
-    feedback: string;
-  }> {
+  async stopRecordingAndScore(targetSentence: string): Promise<RecordingStopResult> {
+    if (Platform.OS === 'web') {
+      if (!activeWebRecorder) {
+        return { uri: null, durationMs: 0, score: 0, feedback: '未检测到录音', error: '未检测到进行中的录音' };
+      }
+      return new Promise((resolve) => {
+        const recorder = activeWebRecorder!;
+        const durationMs = Math.max(500, Date.now() - webRecordStartMs);
+        recorder.onstop = () => {
+          const blob = new Blob(webAudioChunks, { type: recorder.mimeType || 'audio/webm' });
+          const uri = typeof URL !== 'undefined' && blob.size > 0 ? URL.createObjectURL(blob) : null;
+          cleanupWebStream();
+          const jitter = Math.random() * 4 - 2;
+          const { score, feedback } = computePronunciationScore(targetSentence, durationMs, jitter);
+          resolve({ uri, durationMs, score, feedback });
+        };
+        try {
+          recorder.stop();
+        } catch {
+          cleanupWebStream();
+          const { score, feedback } = computePronunciationScore(targetSentence, durationMs, 0);
+          resolve({ uri: null, durationMs, score, feedback });
+        }
+      });
+    }
+
     if (!activeRecording) {
-      return { uri: null, durationMs: 0, score: 0, feedback: '未检测到录音' };
+      return { uri: null, durationMs: 0, score: 0, feedback: '未检测到录音', error: '未检测到进行中的录音' };
     }
     try {
       const status = await activeRecording.getStatusAsync();
@@ -194,22 +302,8 @@ export const SpeechService = {
       const durationMs = status.durationMillis || 1200;
       activeRecording = null;
 
-      // 基于句子词数与有效录音时长的启发式发音评分（支持后续替换为云端音素评估接口）
-      const wordCount = Math.max(1, targetSentence.trim().split(/\s+/).length);
-      const expectedMs = wordCount * 380;
-      const ratio = Math.min(durationMs, expectedMs) / Math.max(durationMs, expectedMs);
-      const rawScore = Math.round(74 + ratio * 24 + (Math.random() * 4 - 2));
-      const score = Math.max(65, Math.min(99, rawScore));
-
-      let feedback = '节奏自然，重音位置准确！';
-      if (score >= 90) {
-        feedback = '发音非常地道！连读与语调几乎接近母语者。';
-      } else if (score >= 80) {
-        feedback = '整体流畅清晰，注意句尾降调与功能词弱读。';
-      } else {
-        feedback = '语速略快或停顿较多，建议先听慢速示范再跟读一遍。';
-      }
-
+      const jitter = Math.random() * 4 - 2;
+      const { score, feedback } = computePronunciationScore(targetSentence, durationMs, jitter);
       return { uri, durationMs, score, feedback };
     } catch {
       activeRecording = null;
@@ -218,6 +312,16 @@ export const SpeechService = {
   },
 
   async playRecordedUri(uri: string): Promise<void> {
+    if (!uri) return;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      if (activeWebAudio) {
+        activeWebAudio.pause();
+      }
+      const audio = new window.Audio(uri);
+      activeWebAudio = audio;
+      await audio.play().catch(() => {});
+      return;
+    }
     const { sound } = await Audio.Sound.createAsync({ uri });
     await sound.playAsync();
   },

@@ -1,11 +1,25 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import {
+  Alert,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { StorageService } from '../../src/services/storage';
+import { SpeechService } from '../../src/services/speech';
 import { UserSettings } from '../../src/types';
 
 export default function SettingsScreen() {
   const [settings, setSettings] = useState<UserSettings | null>(null);
+  const [statusBanner, setStatusBanner] = useState<string | null>(null);
+  const [isResetting, setIsResetting] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -17,20 +31,46 @@ export default function SettingsScreen() {
     if (!settings) return;
     const next = { ...settings, ...patch };
     setSettings(next);
+    SpeechService.updateSettingsCache(next);
     await StorageService.saveSettings(next);
   };
 
+  const executeReset = async () => {
+    if (isResetting) return;
+    setIsResetting(true);
+    try {
+      await StorageService.resetAll();
+      const freshSettings = await StorageService.getSettings();
+      await StorageService.getProgress();
+      await StorageService.getReviewCards();
+      await StorageService.getSquad();
+      setSettings(freshSettings);
+      SpeechService.updateSettingsCache(freshSettings);
+      setStatusBanner('已成功重置所有本地学习进度、XP 与复习卡片！');
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
   const handleReset = () => {
-    Alert.alert('重置学习数据', '确定要清空所有打卡进度、XP 和自定义复习卡片吗？', [
+    setStatusBanner(null);
+    const title = '重置学习数据';
+    const message = '确定要清空所有打卡进度、XP 和自定义复习卡片，恢复初始状态吗？';
+
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const confirmed = window.confirm(`${title}\n\n${message}`);
+      if (confirmed) {
+        executeReset();
+      }
+      return;
+    }
+
+    Alert.alert(title, message, [
       { text: '取消', style: 'cancel' },
       {
         text: '确定重置',
         style: 'destructive',
-        onPress: async () => {
-          await StorageService.resetAll();
-          const fresh = await StorageService.getSettings();
-          setSettings(fresh);
-        },
+        onPress: executeReset,
       },
     ]);
   };
@@ -39,6 +79,13 @@ export default function SettingsScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      {statusBanner && (
+        <View style={styles.bannerSuccess}>
+          <Ionicons name="checkmark-circle" size={18} color="#15803D" />
+          <Text style={styles.bannerSuccessText}>{statusBanner}</Text>
+        </View>
+      )}
+
       <View style={styles.card}>
         <Text style={styles.label}>每日口语练习目标（分钟）</Text>
         <View style={styles.chipRow}>
@@ -107,8 +154,14 @@ export default function SettingsScreen() {
         />
       </View>
 
-      <Pressable style={styles.resetBtn} onPress={handleReset}>
-        <Text style={styles.resetBtnText}>重置本地学习记录</Text>
+      <Pressable
+        style={[styles.resetBtn, isResetting && styles.resetBtnDisabled]}
+        onPress={handleReset}
+        disabled={isResetting}
+      >
+        <Text style={styles.resetBtnText}>
+          {isResetting ? '正在重置数据...' : '重置本地学习记录'}
+        </Text>
       </Pressable>
     </ScrollView>
   );
@@ -117,6 +170,23 @@ export default function SettingsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
   content: { padding: 16, paddingBottom: 32 },
+  bannerSuccess: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#DCFCE7',
+    borderColor: '#86EFAC',
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 14,
+  },
+  bannerSuccessText: {
+    flex: 1,
+    color: '#166534',
+    fontSize: 13,
+    fontWeight: '700',
+  },
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
@@ -160,6 +230,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     backgroundColor: '#FEE2E2',
     alignItems: 'center',
+  },
+  resetBtnDisabled: {
+    opacity: 0.6,
   },
   resetBtnText: { color: '#DC2626', fontWeight: '700', fontSize: 14 },
 });

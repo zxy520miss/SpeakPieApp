@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#FF6B35"/>
+  <circle cx="256" cy="236" r="118" fill="#FFFFFF" opacity="0.95"/>
+  <path d="M256 164c-24 0-44 20-44 44v44c0 24 20 44 44 44s44-20 44-44v-44c0-24-20-44-44-44z" fill="#FF6B35"/>
+  <path d="M188 248c0 38 30 68 68 68s68-30 68-68h-22c0 25-21 46-46 46s-46-21-46-46h-22z" fill="#FF6B35"/>
+  <rect x="245" y="312" width="22" height="36" rx="11" fill="#FF6B35"/>
+  <text x="256" y="424" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="56" fill="#FFFFFF">SpeakPie</text>
+</svg>

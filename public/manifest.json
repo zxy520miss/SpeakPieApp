@@ -1,0 +1,19 @@
+{
+  "name": "SpeakPie 口语派",
+  "short_name": "SpeakPie",
+  "description": "随时随地开口练英语的 AI 情景口语教练",
+  "start_url": "/SpeakPieApp/",
+  "scope": "/SpeakPieApp/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F8FAFC",
+  "theme_color": "#FF6B35",
+  "icons": [
+    {
+      "src": "/SpeakPieApp/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

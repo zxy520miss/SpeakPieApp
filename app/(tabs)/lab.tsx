@@ -1,32 +1,61 @@
 import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SentenceAnalysis, SentenceAnalyzer } from '../../src/services/sentence-analyzer';
 import { AiChatReply, AiService } from '../../src/services/ai';
 import { SpeechService } from '../../src/services/speech';
 import { StorageService } from '../../src/services/storage';
+import { AudioBar } from '../../src/components/AudioBar';
+
+const SAMPLE_PROMPTS = [
+  'I am very busy today so I want to meet next week.',
+  'Could we circle back on the mobile release after lunch?',
+  'I think we need to align on the Q3 roadmap first.',
+];
 
 export default function LabScreen() {
-  const [input, setInput] = useState('I am very busy today so I want to meet next week.');
+  const [input, setInput] = useState(SAMPLE_PROMPTS[0]);
   const [analysis, setAnalysis] = useState<SentenceAnalysis | null>(null);
   const [aiReply, setAiReply] = useState<AiChatReply | null>(null);
   const [loading, setLoading] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+
+  const handleSpeakInput = async () => {
+    if (!input.trim() || speaking) return;
+    setSpeaking(true);
+    try {
+      await SpeechService.speak(input);
+    } finally {
+      setSpeaking(false);
+    }
+  };
 
   const handleAnalyzeAndChat = async () => {
     if (!input.trim()) return;
     setLoading(true);
-    const res = SentenceAnalyzer.analyze(input);
-    setAnalysis(res);
-    const chatRes = await AiService.chat(input);
-    setAiReply(chatRes);
-    await StorageService.recordPractice(2, 15);
-    setLoading(false);
+    try {
+      const res = SentenceAnalyzer.analyze(input);
+      setAnalysis(res);
+      const chatRes = await AiService.chat(input);
+      setAiReply(chatRes);
+      await StorageService.recordPractice(2, 15);
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>输入你想表达的英语句子</Text>
+        <View style={styles.headerRow}>
+          <Text style={styles.sectionTitle}>输入你想表达的英语句子</Text>
+          {input.length > 0 && (
+            <Pressable onPress={() => setInput('')}>
+              <Text style={styles.clearText}>清空</Text>
+            </Pressable>
+          )}
+        </View>
+
         <TextInput
           style={styles.input}
           multiline
@@ -35,13 +64,32 @@ export default function LabScreen() {
           placeholder="例如：Could we circle back on this tomorrow?"
         />
 
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.samplesRow}
+        >
+          {SAMPLE_PROMPTS.map((sample, idx) => (
+            <Pressable
+              key={idx}
+              style={styles.sampleChip}
+              onPress={() => setInput(sample)}
+            >
+              <Text style={styles.sampleChipText} numberOfLines={1}>
+                示例 {idx + 1}：{sample}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
         <View style={styles.btnRow}>
-          <Pressable
-            style={styles.speakBtn}
-            onPress={() => SpeechService.speak(input)}
-          >
-            <Ionicons name="volume-high" size={18} color="#FF6B35" />
-            <Text style={styles.speakBtnText}>朗读句型</Text>
+          <Pressable style={styles.speakBtn} onPress={handleSpeakInput}>
+            {speaking ? (
+              <ActivityIndicator size="small" color="#FF6B35" />
+            ) : (
+              <Ionicons name="volume-high" size={18} color="#FF6B35" />
+            )}
+            <Text style={styles.speakBtnText}>{speaking ? '朗读中...' : '朗读句型'}</Text>
           </Pressable>
 
           <Pressable style={styles.primaryBtn} onPress={handleAnalyzeAndChat} disabled={loading}>
@@ -74,6 +122,7 @@ export default function LabScreen() {
             <Text style={styles.upgradeLabel}>✨ 母语地道升级建议</Text>
             <Text style={styles.upgradeEn}>{analysis.nativeUpgrade}</Text>
             <Text style={styles.upgradeNote}>{analysis.upgradeNote}</Text>
+            <AudioBar text={analysis.nativeUpgrade} />
           </View>
         </View>
       )}
@@ -108,7 +157,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
   },
-  sectionTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A', marginBottom: 10 },
+  headerRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  sectionTitle: { fontSize: 15, fontWeight: '800', color: '#0F172A' },
+  clearText: { fontSize: 13, fontWeight: '600', color: '#94A3B8' },
   input: {
     backgroundColor: '#F8FAFC',
     borderRadius: 12,
@@ -119,6 +175,21 @@ const styles = StyleSheet.create({
     color: '#1E293B',
     minHeight: 84,
     textAlignVertical: 'top',
+  },
+  samplesRow: {
+    gap: 8,
+    paddingTop: 10,
+  },
+  sampleChip: {
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    maxWidth: 230,
+  },
+  sampleChipText: {
+    fontSize: 12,
+    color: '#475569',
   },
   btnRow: { flexDirection: 'row', gap: 10, marginTop: 12 },
   speakBtn: {

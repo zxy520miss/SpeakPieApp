@@ -12,24 +12,36 @@ export function AudioBar({ text, onScoreRecorded }: AudioBarProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [lastUri, setLastUri] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<{ score: number; feedback: string } | null>(null);
 
   const handlePlay = async (rate?: number) => {
+    setErrorMsg(null);
     setIsPlaying(true);
-    await SpeechService.speak(text, rate);
-    setIsPlaying(false);
+    try {
+      await SpeechService.speak(text, rate);
+    } finally {
+      setIsPlaying(false);
+    }
   };
 
   const handleToggleRecord = async () => {
+    setErrorMsg(null);
     if (!isRecording) {
-      const started = await SpeechService.startRecording();
-      if (started) {
+      const startRes = await SpeechService.startRecording();
+      if (startRes.started) {
         setIsRecording(true);
         setResult(null);
+      } else {
+        setErrorMsg(startRes.error || '无法启动录音');
       }
     } else {
       setIsRecording(false);
       const res = await SpeechService.stopRecordingAndScore(text);
+      if (res.error) {
+        setErrorMsg(res.error);
+        return;
+      }
       setLastUri(res.uri);
       setResult({ score: res.score, feedback: res.feedback });
       onScoreRecorded?.(res.score, res.feedback);
@@ -58,9 +70,16 @@ export function AudioBar({ text, onScoreRecorded }: AudioBarProps) {
           onPress={handleToggleRecord}
         >
           <Ionicons name={isRecording ? 'stop' : 'mic'} size={20} color="#FFFFFF" />
-          <Text style={styles.btnRecordText}>{isRecording ? '停止并评分' : '按住/点击跟读'}</Text>
+          <Text style={styles.btnRecordText}>{isRecording ? '停止并评分' : '点击跟读'}</Text>
         </Pressable>
       </View>
+
+      {errorMsg && (
+        <View style={styles.errorCard}>
+          <Ionicons name="alert-circle-outline" size={16} color="#DC2626" />
+          <Text style={styles.errorText}>{errorMsg}</Text>
+        </View>
+      )}
 
       {result && (
         <View style={styles.scoreCard}>
@@ -124,6 +143,23 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  errorCard: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FEF2F2',
+    borderRadius: 10,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#B91C1C',
+    lineHeight: 17,
   },
   scoreCard: {
     marginTop: 12,
