@@ -1,17 +1,140 @@
+import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
 import { Audio } from 'expo-av';
+import { DEFAULT_SETTINGS } from '../config/env';
 import { StorageService } from './storage';
 
 let activeRecording: Audio.Recording | null = null;
+let cachedSettings = { ...DEFAULT_SETTINGS };
+let activeWebAudio: HTMLAudioElement | null = null;
+
+// 预加载缓存，避免点击播放时异步 await AsyncStorage 破坏浏览器手势激活权限
+StorageService.getSettings()
+  .then((s) => {
+    cachedSettings = s;
+  })
+  .catch(() => {});
+
+function speakOnWeb(text: string, accent: 'en-US' | 'en-GB', rate: number): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined') {
+      resolve();
+      return;
+    }
+
+    // 停止上一段仍在播放的语音
+    if (activeWebAudio) {
+      activeWebAudio.pause();
+      activeWebAudio = null;
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+
+    const playFallbackAudio = () => {
+      try {
+        const type = accent === 'en-GB' ? 1 : 2;
+        const encoded = encodeURIComponent(text.slice(0, 200));
+        const url = `https://dict.youdao.com/dictvoice?audio=${encoded}&type=${type}`;
+        const audio = new window.Audio(url);
+        audio.playbackRate = Math.max(0.65, Math.min(1.25, rate));
+        activeWebAudio = audio;
+        audio.onended = () => {
+          activeWebAudio = null;
+          resolve();
+        };
+        audio.onerror = () => {
+          activeWebAudio = null;
+          resolve();
+        };
+        audio.play().catch(() => {
+          activeWebAudio = null;
+          resolve();
+        });
+      } catch {
+        resolve();
+      }
+    };
+
+    if ('speechSynthesis' in window) {
+      const voices = window.speechSynthesis.getVoices();
+      const targetPrefix = accent.toLowerCase();
+      const matchedVoice =
+        voices.find((v) => v.lang.toLowerCase() === targetPrefix) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+
+      // 部分手机浏览器（如移动端 Chrome/微信内置浏览器）没有任何可用英语语音包，直接走在线 TTS 音频流
+      if (voices.length > 0 && !matchedVoice) {
+        playFallbackAudio();
+        return;
+      }
+
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = accent;
+      utterance.rate = rate;
+      utterance.pitch = 1.0;
+      if (matchedVoice) {
+        utterance.voice = matchedVoice;
+      }
+
+      let finished = false;
+      const done = () => {
+        if (!finished) {
+          finished = true;
+          resolve();
+        }
+      };
+
+      utterance.onend = done;
+      utterance.onerror = () => {
+        if (!finished) {
+          finished = true;
+          playFallbackAudio();
+        }
+      };
+
+      window.speechSynthesis.speak(utterance);
+
+      // 防止部分桌面浏览器 speechSynthesis 卡死不触发 onend
+      setTimeout(() => {
+        if (!finished && !window.speechSynthesis.speaking) {
+          playFallbackAudio();
+        }
+      }, 900);
+    } else {
+      playFallbackAudio();
+    }
+  });
+}
 
 export const SpeechService = {
-  async speak(text: string, customRate?: number): Promise<void> {
-    const settings = await StorageService.getSettings();
-    await Speech.stop();
+  syncSettingsCache() {
+    StorageService.getSettings()
+      .then((s) => {
+        cachedSettings = s;
+      })
+      .catch(() => {});
+  },
+
+  speak(text: string, customRate?: number): Promise<void> {
+    const cleanText = text.trim();
+    if (!cleanText) return Promise.resolve();
+
+    const rate = customRate ?? cachedSettings.speechRate ?? 0.92;
+    const accent = cachedSettings.accent ?? 'en-US';
+
+    // 后台刷新最新设置供下次使用，当前调用保持同步触发
+    this.syncSettingsCache();
+
+    if (Platform.OS === 'web') {
+      return speakOnWeb(cleanText, accent, rate);
+    }
+
+    Speech.stop();
     return new Promise((resolve) => {
-      Speech.speak(text, {
-        language: settings.accent,
-        rate: customRate ?? settings.speechRate,
+      Speech.speak(cleanText, {
+        language: accent,
+        rate,
         pitch: 1.0,
         onDone: resolve,
         onStopped: resolve,
@@ -21,6 +144,16 @@ export const SpeechService = {
   },
 
   async stopSpeaking(): Promise<void> {
+    if (Platform.OS === 'web') {
+      if (activeWebAudio) {
+        activeWebAudio.pause();
+        activeWebAudio = null;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      return;
+    }
     await Speech.stop();
   },
 
