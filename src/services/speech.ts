@@ -11,6 +11,9 @@ let activeWebStream: MediaStream | null = null;
 let webAudioChunks: Blob[] = [];
 let webRecordStartMs = 0;
 
+// 追踪活跃的 Blob URL 集合，防止重复录音造成内存泄漏
+const activeObjectUrls = new Set<string>();
+
 let cachedSettings: UserSettings = { ...DEFAULT_SETTINGS };
 let activeWebAudio: HTMLAudioElement | null = null;
 
@@ -157,6 +160,26 @@ function cleanupWebStream() {
 }
 
 export const SpeechService = {
+  revokeRecordingUri(uri?: string | null) {
+    if (!uri || Platform.OS !== 'web' || typeof URL === 'undefined') return;
+    if (uri.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(uri);
+      } catch {}
+      activeObjectUrls.delete(uri);
+    }
+  },
+
+  revokeAllRecordingUris() {
+    if (Platform.OS !== 'web' || typeof URL === 'undefined') return;
+    activeObjectUrls.forEach((uri) => {
+      try {
+        URL.revokeObjectURL(uri);
+      } catch {}
+    });
+    activeObjectUrls.clear();
+  },
+
   updateSettingsCache(next: UserSettings) {
     cachedSettings = { ...next };
   },
@@ -223,6 +246,8 @@ export const SpeechService = {
         };
       }
       try {
+        // 开始新录音前回收历史 Blob URL 与媒体流资源
+        this.revokeAllRecordingUris();
         cleanupWebStream();
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         activeWebStream = stream;
@@ -275,7 +300,11 @@ export const SpeechService = {
         const durationMs = Math.max(500, Date.now() - webRecordStartMs);
         recorder.onstop = () => {
           const blob = new Blob(webAudioChunks, { type: recorder.mimeType || 'audio/webm' });
-          const uri = typeof URL !== 'undefined' && blob.size > 0 ? URL.createObjectURL(blob) : null;
+          let uri: string | null = null;
+          if (typeof URL !== 'undefined' && blob.size > 0) {
+            uri = URL.createObjectURL(blob);
+            activeObjectUrls.add(uri);
+          }
           cleanupWebStream();
           const jitter = Math.random() * 4 - 2;
           const { score, feedback } = computePronunciationScore(targetSentence, durationMs, jitter);

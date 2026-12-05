@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SpeechService } from '../services/speech';
@@ -15,6 +15,12 @@ export function AudioBar({ text, onScoreRecorded }: AudioBarProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<{ score: number; feedback: string } | null>(null);
 
+  useEffect(() => {
+    return () => {
+      SpeechService.revokeRecordingUri(lastUri);
+    };
+  }, [lastUri]);
+
   const handlePlay = async (rate?: number) => {
     setErrorMsg(null);
     setIsPlaying(true);
@@ -28,6 +34,8 @@ export function AudioBar({ text, onScoreRecorded }: AudioBarProps) {
   const handleToggleRecord = async () => {
     setErrorMsg(null);
     if (!isRecording) {
+      SpeechService.revokeRecordingUri(lastUri);
+      setLastUri(null);
       const startRes = await SpeechService.startRecording();
       if (startRes.started) {
         setIsRecording(true);
